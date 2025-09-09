@@ -1,0 +1,571 @@
+/**
+ * Accessibility Control Panel - The floating magical control center
+ * 
+ * This component provides an accessible, beautiful interface for users
+ * to customize their experience. It includes:
+ * - Smooth animations that respect motion preferences
+ * - High contrast mode toggle
+ * - Font size adjustment with live preview
+ * - Motion reduction controls
+ * - Voice command activation
+ * - Audio feedback settings
+ * - Real-time accessibility score
+ */
+
+import React, { useState, useCallback, useRef, useEffect } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import styled from 'styled-components';
+import { useAccessibility } from '../../contexts/AccessibilityContext';
+
+// Styled components with accessibility-first design
+const PanelContainer = styled(motion.div)<{ isOpen: boolean }>`
+  position: fixed;
+  top: 20px;
+  right: 20px;
+  z-index: 9999;
+  background: rgba(0, 0, 0, 0.9);
+  backdrop-filter: blur(20px);
+  border: 2px solid rgba(255, 255, 255, 0.1);
+  border-radius: 20px;
+  padding: ${props => props.isOpen ? '24px' : '16px'};
+  width: ${props => props.isOpen ? '320px' : '64px'};
+  height: ${props => props.isOpen ? 'auto' : '64px'};
+  overflow: hidden;
+  box-shadow: 0 20px 40px rgba(0, 122, 255, 0.2);
+  
+  /* High contrast mode styles */
+  .keyboard-navigation-enabled &:focus-within {
+    outline: 3px solid var(--accent-color);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 6px rgba(0, 122, 255, 0.3);
+  }
+
+  /* High contrast adjustments */
+  :root.high-contrast & {
+    background: #000000;
+    border-color: #ffffff;
+    box-shadow: 0 0 20px rgba(255, 255, 0, 0.5);
+  }
+
+  @media (max-width: 768px) {
+    top: auto;
+    bottom: 20px;
+    right: 20px;
+    width: ${props => props.isOpen ? '280px' : '56px'};
+    height: ${props => props.isOpen ? 'auto' : '56px'};
+  }
+`;
+
+const ToggleButton = styled(motion.button)`
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  width: 32px;
+  height: 32px;
+  border: none;
+  background: linear-gradient(135deg, #007AFF, #5856D6);
+  border-radius: 50%;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: white;
+  font-size: 16px;
+  transition: all 0.2s ease;
+
+  &:hover {
+    transform: scale(1.1);
+    box-shadow: 0 0 20px rgba(0, 122, 255, 0.5);
+  }
+
+  &:focus-visible {
+    outline: 3px solid var(--accent-color);
+    outline-offset: 2px;
+  }
+
+  /* Ensure minimum touch target size */
+  min-width: 44px;
+  min-height: 44px;
+
+  @media (max-width: 768px) {
+    top: 12px;
+    right: 12px;
+    width: 28px;
+    height: 28px;
+    font-size: 14px;
+  }
+`;
+
+const ScoreBadge = styled(motion.div)<{ score: number }>`
+  background: linear-gradient(135deg, #34C759, #30D158);
+  color: white;
+  padding: 8px 12px;
+  border-radius: 20px;
+  font-weight: 600;
+  font-size: 14px;
+  margin-bottom: 16px;
+  text-align: center;
+  box-shadow: 0 4px 12px rgba(52, 199, 89, 0.3);
+  
+  /* Pulsing animation for scores > 90 */
+  animation: ${props => props.score > 90 ? 'pulse 2s infinite' : 'none'};
+
+  @keyframes pulse {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.05); }
+  }
+`;
+
+const ControlGroup = styled.div`
+  margin-bottom: 20px;
+
+  &:last-child {
+    margin-bottom: 0;
+  }
+`;
+
+const ControlLabel = styled.label`
+  display: block;
+  color: white;
+  font-weight: 500;
+  margin-bottom: 8px;
+  font-size: calc(14px * var(--font-scale, 1));
+  cursor: pointer;
+
+  /* Ensure labels are associated with controls for screen readers */
+  &:hover + input,
+  &:hover + select,
+  &:hover + button {
+    border-color: rgba(0, 122, 255, 0.5);
+  }
+`;
+
+const Toggle = styled.input`
+  appearance: none;
+  width: 48px;
+  height: 24px;
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: 12px;
+  position: relative;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  border: 2px solid transparent;
+
+  &:checked {
+    background: #007AFF;
+  }
+
+  &::after {
+    content: '';
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 16px;
+    height: 16px;
+    background: white;
+    border-radius: 50%;
+    transition: all 0.2s ease;
+    transform: translateX(${props => props.checked ? '24px' : '0'});
+  }
+
+  &:focus-visible {
+    outline: 3px solid var(--accent-color);
+    outline-offset: 2px;
+  }
+
+  &:hover {
+    transform: scale(1.05);
+  }
+
+  /* High contrast mode */
+  :root.high-contrast & {
+    border-color: white;
+    
+    &:checked {
+      background: #ffff00;
+    }
+    
+    &::after {
+      background: #000000;
+    }
+  }
+`;
+
+const Select = styled.select`
+  width: 100%;
+  padding: 8px 12px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 2px solid rgba(255, 255, 255, 0.2);
+  border-radius: 8px;
+  color: white;
+  font-size: calc(14px * var(--font-scale, 1));
+  cursor: pointer;
+  transition: all 0.2s ease;
+
+  &:focus-visible {
+    outline: 3px solid var(--accent-color);
+    outline-offset: 2px;
+    border-color: var(--accent-color);
+  }
+
+  &:hover {
+    border-color: rgba(0, 122, 255, 0.5);
+    background: rgba(255, 255, 255, 0.15);
+  }
+
+  option {
+    background: #1a1a1a;
+    color: white;
+  }
+`;
+
+const ActionButton = styled(motion.button)`
+  width: 100%;
+  padding: 12px;
+  background: linear-gradient(135deg, #FF3B30, #FF453A);
+  border: none;
+  border-radius: 12px;
+  color: white;
+  font-weight: 600;
+  cursor: pointer;
+  margin-top: 8px;
+  font-size: calc(14px * var(--font-scale, 1));
+  position: relative;
+  overflow: hidden;
+
+  &:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 8px 20px rgba(255, 59, 48, 0.4);
+  }
+
+  &:focus-visible {
+    outline: 3px solid var(--accent-color);
+    outline-offset: 2px;
+  }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+    transform: none;
+    box-shadow: none;
+  }
+
+  /* Ripple effect */
+  &::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 0;
+    height: 0;
+    background: rgba(255, 255, 255, 0.3);
+    border-radius: 50%;
+    transition: all 0.3s ease;
+    transform: translate(-50%, -50%);
+  }
+
+  &:active::after {
+    width: 100px;
+    height: 100px;
+  }
+`;
+
+const VoiceIndicator = styled(motion.div)<{ isListening: boolean }>`
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px;
+  background: ${props => props.isListening ? 
+    'linear-gradient(135deg, #FF3B30, #FF453A)' : 
+    'rgba(255, 255, 255, 0.1)'};
+  border-radius: 8px;
+  margin-top: 8px;
+  border: 2px solid ${props => props.isListening ? '#FF3B30' : 'transparent'};
+
+  &::before {
+    content: '🎤';
+    font-size: 16px;
+    opacity: ${props => props.isListening ? 1 : 0.5};
+  }
+
+  span {
+    color: white;
+    font-size: 12px;
+    font-weight: 500;
+  }
+`;
+
+// Animation variants for smooth transitions
+const panelVariants = {
+  collapsed: {
+    width: 64,
+    height: 64,
+    transition: { duration: 0.3, ease: 'easeInOut' }
+  },
+  expanded: {
+    width: 320,
+    height: 'auto',
+    transition: { duration: 0.3, ease: 'easeInOut' }
+  }
+};
+
+const contentVariants = {
+  hidden: {
+    opacity: 0,
+    scale: 0.8,
+    transition: { duration: 0.2 }
+  },
+  visible: {
+    opacity: 1,
+    scale: 1,
+    transition: { duration: 0.3, delay: 0.1 }
+  }
+};
+
+export const AccessibilityPanel: React.FC = () => {
+  const [isOpen, setIsOpen] = useState(false);
+  const {
+    settings,
+    audioSettings,
+    updateSetting,
+    updateAudioSetting,
+    announce,
+    playSound,
+    calculateAccessibilityScore,
+    startVoiceRecognition,
+    stopVoiceRecognition,
+    isListening,
+  } = useAccessibility();
+
+  const panelRef = useRef<HTMLDivElement>(null);
+  const [accessibilityScore, setAccessibilityScore] = useState(100);
+
+  // Update accessibility score when settings change
+  useEffect(() => {
+    setAccessibilityScore(calculateAccessibilityScore());
+  }, [settings, audioSettings, calculateAccessibilityScore]);
+
+  // Handle keyboard navigation
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      // Close panel with Escape key
+      if (event.key === 'Escape' && isOpen) {
+        setIsOpen(false);
+        announce('Accessibility panel closed', 'polite');
+      }
+
+      // Quick accessibility shortcuts
+      if (event.altKey) {
+        switch (event.key) {
+          case 'h':
+            event.preventDefault();
+            updateSetting('highContrast', !settings.highContrast);
+            break;
+          case 'm':
+            event.preventDefault();
+            updateSetting('reduceMotion', !settings.reduceMotion);
+            break;
+          case 'v':
+            event.preventDefault();
+            if (isListening) {
+              stopVoiceRecognition();
+            } else {
+              startVoiceRecognition();
+            }
+            break;
+        }
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, settings, isListening, updateSetting, startVoiceRecognition, stopVoiceRecognition, announce]);
+
+  const togglePanel = useCallback(() => {
+    const newState = !isOpen;
+    setIsOpen(newState);
+    
+    if (newState) {
+      announce('Accessibility panel opened. Use tab to navigate controls or press escape to close.', 'assertive');
+      playSound('navigation');
+    } else {
+      announce('Accessibility panel closed', 'polite');
+      playSound('navigation');
+    }
+  }, [isOpen, announce, playSound]);
+
+  const handleToggleSetting = useCallback((setting: keyof typeof settings) => {
+    updateSetting(setting, !settings[setting]);
+    playSound('toggle');
+  }, [settings, updateSetting, playSound]);
+
+  const handleFontSizeChange = useCallback((event: React.ChangeEvent<HTMLSelectElement>) => {
+    const fontSize = event.target.value as any;
+    updateSetting('fontSize', fontSize);
+    playSound('toggle');
+  }, [updateSetting, playSound]);
+
+  const handleVoiceToggle = useCallback(() => {
+    if (isListening) {
+      stopVoiceRecognition();
+    } else {
+      startVoiceRecognition();
+    }
+  }, [isListening, startVoiceRecognition, stopVoiceRecognition]);
+
+  return (
+    <PanelContainer
+      ref={panelRef}
+      isOpen={isOpen}
+      variants={panelVariants}
+      animate={isOpen ? 'expanded' : 'collapsed'}
+      role="region"
+      aria-label="Accessibility Controls"
+      aria-expanded={isOpen}
+    >
+      <ToggleButton
+        onClick={togglePanel}
+        aria-label={isOpen ? 'Close accessibility panel' : 'Open accessibility panel'}
+        whileHover={{ scale: 1.1 }}
+        whileTap={{ scale: 0.95 }}
+      >
+        {isOpen ? '✕' : '♿'}
+      </ToggleButton>
+
+      <AnimatePresence>
+        {isOpen && (
+          <motion.div
+            variants={contentVariants}
+            initial="hidden"
+            animate="visible"
+            exit="hidden"
+          >
+            <ScoreBadge
+              score={accessibilityScore}
+              role="status"
+              aria-label={`Accessibility score: ${accessibilityScore} out of 100`}
+            >
+              Accessibility Score: {accessibilityScore}%
+            </ScoreBadge>
+
+            <ControlGroup>
+              <ControlLabel htmlFor="high-contrast">
+                High Contrast Mode
+                <span style={{ fontSize: '12px', opacity: 0.8, display: 'block' }}>
+                  Keyboard shortcut: Alt + H
+                </span>
+              </ControlLabel>
+              <Toggle
+                id="high-contrast"
+                type="checkbox"
+                checked={settings.highContrast}
+                onChange={() => handleToggleSetting('highContrast')}
+                aria-describedby="high-contrast-desc"
+              />
+              <div id="high-contrast-desc" style={{ fontSize: '12px', opacity: 0.7, marginTop: '4px' }}>
+                Increases contrast for better visibility
+              </div>
+            </ControlGroup>
+
+            <ControlGroup>
+              <ControlLabel htmlFor="font-size">
+                Font Size
+              </ControlLabel>
+              <Select
+                id="font-size"
+                value={settings.fontSize}
+                onChange={handleFontSizeChange}
+                aria-describedby="font-size-desc"
+              >
+                <option value="small">Small (87.5%)</option>
+                <option value="medium">Medium (100%)</option>
+                <option value="large">Large (112.5%)</option>
+                <option value="extra-large">Extra Large (125%)</option>
+              </Select>
+              <div id="font-size-desc" style={{ fontSize: '12px', opacity: 0.7, marginTop: '4px' }}>
+                Adjusts text size throughout the site
+              </div>
+            </ControlGroup>
+
+            <ControlGroup>
+              <ControlLabel htmlFor="reduce-motion">
+                Reduce Motion
+                <span style={{ fontSize: '12px', opacity: 0.8, display: 'block' }}>
+                  Keyboard shortcut: Alt + M
+                </span>
+              </ControlLabel>
+              <Toggle
+                id="reduce-motion"
+                type="checkbox"
+                checked={settings.reduceMotion}
+                onChange={() => handleToggleSetting('reduceMotion')}
+                aria-describedby="reduce-motion-desc"
+              />
+              <div id="reduce-motion-desc" style={{ fontSize: '12px', opacity: 0.7, marginTop: '4px' }}>
+                Minimizes animations and transitions
+              </div>
+            </ControlGroup>
+
+            <ControlGroup>
+              <ControlLabel htmlFor="screen-reader">
+                Screen Reader Mode
+              </ControlLabel>
+              <Toggle
+                id="screen-reader"
+                type="checkbox"
+                checked={settings.screenReaderMode}
+                onChange={() => handleToggleSetting('screenReaderMode')}
+                aria-describedby="screen-reader-desc"
+              />
+              <div id="screen-reader-desc" style={{ fontSize: '12px', opacity: 0.7, marginTop: '4px' }}>
+                Enables enhanced screen reader announcements
+              </div>
+            </ControlGroup>
+
+            <ControlGroup>
+              <ControlLabel htmlFor="audio-feedback">
+                Audio Feedback
+              </ControlLabel>
+              <Toggle
+                id="audio-feedback"
+                type="checkbox"
+                checked={audioSettings.enabled}
+                onChange={() => updateAudioSetting('enabled', !audioSettings.enabled)}
+                aria-describedby="audio-feedback-desc"
+              />
+              <div id="audio-feedback-desc" style={{ fontSize: '12px', opacity: 0.7, marginTop: '4px' }}>
+                Plays sounds for interactions and feedback
+              </div>
+            </ControlGroup>
+
+            <ControlGroup>
+              <ActionButton
+                onClick={handleVoiceToggle}
+                disabled={!settings.voiceCommands}
+                aria-label={isListening ? 'Stop voice recognition' : 'Start voice recognition'}
+                whileHover={{ y: -2 }}
+                whileTap={{ scale: 0.98 }}
+              >
+                {isListening ? 'Stop Voice Commands' : 'Start Voice Commands'}
+                <span style={{ fontSize: '12px', opacity: 0.8, display: 'block' }}>
+                  Alt + V
+                </span>
+              </ActionButton>
+
+              <VoiceIndicator isListening={isListening} aria-live="polite">
+                <span>
+                  {isListening ? 'Listening...' : 'Voice commands inactive'}
+                </span>
+              </VoiceIndicator>
+            </ControlGroup>
+
+            <div style={{ fontSize: '11px', opacity: 0.6, textAlign: 'center', marginTop: '16px' }}>
+              Press Tab to navigate • Escape to close
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </PanelContainer>
+  );
+};
